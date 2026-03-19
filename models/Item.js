@@ -23,6 +23,11 @@ const itemSchema = new mongoose.Schema({
     unique: true,
     trim: true,
   },
+  uom: {
+    type: String,
+    trim: true,
+    default: 'Unit',
+  },
 }, {
   timestamps: true,
 });

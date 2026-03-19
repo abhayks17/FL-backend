@@ -50,3 +50,39 @@ export const getItemByTag = async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 };
+
+export const updateItem = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, TagId, itemType, uom, totalQuantity } = req.body;
+
+    const updatedItem = await Item.findByIdAndUpdate(
+      id,
+      { name, TagId, itemType, uom, totalQuantity },
+      { new: true, runValidators: true }
+    ).populate("itemType", "name");
+
+    if (!updatedItem) {
+      return res.status(404).json({ error: "Item not found" });
+    }
+
+    res.json(updatedItem);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const deleteItem = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const deletedItem = await Item.findByIdAndDelete(id);
+
+    if (!deletedItem) {
+      return res.status(404).json({ error: "Item not found" });
+    }
+
+    res.json({ message: "Item deleted successfully" });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};

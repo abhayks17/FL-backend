@@ -15,6 +15,14 @@ export const getDailyReport = async (req, res) => {
     const end = new Date(endDate);
     end.setHours(23, 59, 59, 999);
 
+    // Generate array of dates in the range
+    const dateArray = [];
+    let dt = new Date(start);
+    while (dt <= end) {
+      dateArray.push(new Date(dt));
+      dt.setDate(dt.getDate() + 1);
+    }
+
     // Get all logs for the range
     const logs = await StockLog.find({
       date: { $gte: start, $lte: end }
@@ -28,15 +36,22 @@ export const getDailyReport = async (req, res) => {
     // Aggregate by item
     const itemMap = new Map();
 
-    const allItems = await Item.find();
+    const allItems = await Item.find().sort({ TagId: 1 });
     allItems.forEach(item => {
-      itemMap.set(item._id.toString(), {
+      const stats = {
         tagId: item.TagId || "N/A",
         description: item.name || "Deleted Item",
-        added: 0,
-        taken: 0,
+        uom: item.uom || "Unit",
+        dailyTaken: {}, // key: YYYY-MM-DD, value: quantity
+        totalTaken: 0,
         currentStock: item.totalQuantity || 0
+      };
+      // Initialize dailyTaken with 0 for all dates in range
+      dateArray.forEach(d => {
+        const dateStr = d.toISOString().split('T')[0];
+        stats.dailyTaken[dateStr] = 0;
       });
+      itemMap.set(item._id.toString(), stats);
     });
 
     // Calculate delta from future logs to get historical stock at 'end'
@@ -50,40 +65,82 @@ export const getDailyReport = async (req, res) => {
     });
 
     logs.forEach(log => {
-      // Safety check for null item (if item was deleted but log remains)
       const itemId = log.item?._id?.toString() || log.item?.toString();
       if (!itemId) return;
 
       const stats = itemMap.get(itemId);
       if (stats) {
-        if (log.action === 'add') stats.added += log.quantity;
-        if (log.action === 'take') stats.taken += log.quantity;
+        if (log.action === 'take') {
+          const dateStr = log.date.toISOString().split('T')[0];
+          stats.dailyTaken[dateStr] = (stats.dailyTaken[dateStr] || 0) + log.quantity;
+          stats.totalTaken += log.quantity;
+        }
       }
     });
-
-    const reportData = Array.from(itemMap.values()).filter(item => item.added > 0 || item.taken > 0);
 
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Stock Report');
 
-    worksheet.columns = [
+    // Define columns
+    const columns = [
       { header: 'Tag ID', key: 'tagId', width: 15 },
-      { header: 'Items Description', key: 'description', width: 30 },
-      { header: 'Total Added', key: 'added', width: 15 },
-      { header: 'Total Taken', key: 'taken', width: 15 },
-      { header: 'Total Left', key: 'currentStock', width: 15 },
+      { header: 'Items Description', key: 'description', width: 35 },
+      { header: 'UoM', key: 'uom', width: 10 },
     ];
 
+    // Add columns for each day
+    dateArray.forEach(d => {
+      const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+      columns.push({ header: dateStr, key: d.toISOString().split('T')[0], width: 12 });
+    });
+
+    columns.push({ header: 'Total Taken', key: 'totalTaken', width: 15 });
+    columns.push({ header: 'Total Left', key: 'currentStock', width: 15 });
+
+    worksheet.columns = columns;
+
     // Style header
-    worksheet.getRow(1).font = { bold: true };
-    worksheet.getRow(1).fill = {
+    const headerRow = worksheet.getRow(1);
+    headerRow.font = { color: { argb: 'FFFFFFFF' }, bold: true };
+    headerRow.fill = {
       type: 'pattern',
       pattern: 'solid',
       fgColor: { argb: 'FF990000' }
     };
-    worksheet.getRow(1).font = { color: { argb: 'FFFFFFFF' }, bold: true };
+    headerRow.alignment = { horizontal: 'center' };
 
-    reportData.forEach(item => worksheet.addRow(item));
+    // Add data rows
+    itemMap.forEach((stats) => {
+      const rowData = {
+        tagId: stats.tagId,
+        description: stats.description,
+        uom: stats.uom,
+        totalTaken: stats.totalTaken,
+        currentStock: stats.currentStock
+      };
+      // Spread the daily values
+      Object.entries(stats.dailyTaken).forEach(([date, qty]) => {
+        rowData[date] = qty;
+      });
+      worksheet.addRow(rowData);
+    });
+
+    // Add some styling to data cells
+    worksheet.eachRow((row, rowNumber) => {
+      row.eachCell((cell) => {
+        cell.border = {
+          top: { style: 'thin' },
+          left: { style: 'thin' },
+          bottom: { style: 'thin' },
+          right: { style: 'thin' }
+        };
+      });
+
+      if (rowNumber > 1) {
+        row.alignment = { horizontal: 'center' };
+        row.getCell(2).alignment = { horizontal: 'left' }; // Description left aligned
+      }
+    });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=Stock_Report_${startDate}_to_${endDate}.xlsx`);

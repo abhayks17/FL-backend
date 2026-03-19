@@ -8,11 +8,11 @@ import ItemType from "../models/ItemType.js";
 
 export const addStock = async (req, res) => {
   try {
-    const { tagId, itemTypeId, quantity, name } = req.body;
+    const { tagId, itemTypeId, quantity, name, uom } = req.body;
 
     if (!tagId || !itemTypeId || !quantity || quantity <= 0) {
       return res.status(400).json({
-        error: "tagId, itemTypeId and positive quantity required"
+        error: "tagId, itemTypeId, uom and positive quantity required"
       });
     }
 
@@ -34,6 +34,7 @@ export const addStock = async (req, res) => {
         TagId: tagId,
         name: name || "Unnamed Item", // Fallback if name is somehow missing
         itemType: itemTypeId,
+        uom: uom || 'Unit',
         totalQuantity: 0
       });
 
