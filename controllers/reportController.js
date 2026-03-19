@@ -10,10 +10,12 @@ export const getDailyReport = async (req, res) => {
       return res.status(400).json({ error: "Start date and End date are required" });
     }
 
-    const start = new Date(startDate);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(endDate);
-    end.setHours(23, 59, 59, 999);
+    // Robust date parsing to avoid timezone shifts
+    const [sYear, sMonth, sDay] = startDate.split('-').map(Number);
+    const [eYear, eMonth, eDay] = endDate.split('-').map(Number);
+
+    const start = new Date(sYear, sMonth - 1, sDay, 0, 0, 0, 0);
+    const end = new Date(eYear, eMonth - 1, eDay, 23, 59, 59, 999);
 
     // Generate array of dates in the range
     const dateArray = [];
@@ -36,6 +38,13 @@ export const getDailyReport = async (req, res) => {
     // Aggregate by item
     const itemMap = new Map();
 
+    const getDateKey = (d) => {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+
     const allItems = await Item.find().sort({ TagId: 1 });
     allItems.forEach(item => {
       const stats = {
@@ -48,8 +57,8 @@ export const getDailyReport = async (req, res) => {
       };
       // Initialize dailyTaken with 0 for all dates in range
       dateArray.forEach(d => {
-        const dateStr = d.toISOString().split('T')[0];
-        stats.dailyTaken[dateStr] = 0;
+        const dateKey = getDateKey(d);
+        stats.dailyTaken[dateKey] = 0;
       });
       itemMap.set(item._id.toString(), stats);
     });
@@ -71,7 +80,7 @@ export const getDailyReport = async (req, res) => {
       const stats = itemMap.get(itemId);
       if (stats) {
         if (log.action === 'take') {
-          const dateStr = log.date.toISOString().split('T')[0];
+          const dateStr = getDateKey(log.date);
           stats.dailyTaken[dateStr] = (stats.dailyTaken[dateStr] || 0) + log.quantity;
           stats.totalTaken += log.quantity;
         }
@@ -90,8 +99,9 @@ export const getDailyReport = async (req, res) => {
 
     // Add columns for each day
     dateArray.forEach(d => {
-      const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-      columns.push({ header: dateStr, key: d.toISOString().split('T')[0], width: 12 });
+      const dateKey = getDateKey(d);
+      const headerStr = d.toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'short' });
+      columns.push({ header: headerStr, key: dateKey, width: 18 });
     });
 
     columns.push({ header: 'Total Taken', key: 'totalTaken', width: 15 });
@@ -119,8 +129,8 @@ export const getDailyReport = async (req, res) => {
         currentStock: stats.currentStock
       };
       // Spread the daily values
-      Object.entries(stats.dailyTaken).forEach(([date, qty]) => {
-        rowData[date] = qty;
+      Object.entries(stats.dailyTaken).forEach(([dateKey, qty]) => {
+        rowData[dateKey] = qty;
       });
       worksheet.addRow(rowData);
     });
